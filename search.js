@@ -183,7 +183,7 @@
         async function runJob(job) {
             if (job.kind === 'fastest') job.onlyMonStr = C.buildOnlyMonExpectedStr(job.conds);
             const topN = job.topN;
-            const ranks = job.ranks.map((rank, ri) => ({ rank, ri, rStr: C.hex(rank, 2), key: C.resolveRankKey(C.hex(rank, 2), rank) }));
+            const ranks = job.ranks.map((rank, ri) => { const rStr = C.hex(rank, 2); return { rank, ri, rStr, key: C.resolveRankKey(rStr, rank) }; });
             let processed = 0, hits = 0, lastPost = Date.now();
             const top = [];
             const bound = () => Math.min(job.bound, top.length >= topN ? top[top.length - 1].cost : Infinity);
@@ -486,30 +486,20 @@
         return itemJob(val('srchQlMode') === 'D' ? 'quickload' : 'quickload9', filter,
                        { targetFloors: t.targetFloors, checkItems: t.checkItems, reqCount: t.reqCount, isB9F: t.isB9F, chestRanks, qlSec: qlSec() }, preset);
     }
+    const TK_MATERIALS = new Map([['Dangerous bustier', 'Aggressence'], ['Fuddle bow', 'Mirrorstone'], ['Slime shield', 'Iron ore'], ["Sorcerer's stone", '670G']]);
     function comboJob() {
         const C = getCore(), targetItem = val('srchItem'), sec = qlSec();
         if (targetItem === 'Sainted soma') {
             return itemJob('jfire', ranks => ranks.filter(rank => C.row4(C.D_C, 8, rank, C.NO_ROW)[1] >= 9),
                            { qlSec: sec }, { jfire: true });
         }
-        let wpTargets, strictMatTargets, broadMatTargets = [], isMillionaire = false, isMonsterBox = false, minSec = 0, maxSec = 0;
-        if (targetItem === 'Millionaire') {
-            isMillionaire = true;
-            wpTargets = C.ITEMS_MILLIONAIRE;
-            strictMatTargets = ['Gold bar', 'Orichalcum'];
-            broadMatTargets = C.ITEMS_MILLIONAIRE_BOX3.concat(['Gold bar', 'Orichalcum']);
-        } else if (itemGroup() === 'og5') {
-            isMonsterBox = true;
-            wpTargets = [targetItem];
-            strictMatTargets = [targetItem];
-            if (targetItem === "Pandora's box") { minSec = 25; maxSec = 35; } else { minSec = 20; maxSec = 30; }
-        } else if (targetItem === 'Dangerous bustier') { wpTargets = ['Dangerous bustier']; strictMatTargets = ['Aggressence']; }
-        else if (targetItem === 'Fuddle bow') { wpTargets = ['Fuddle bow']; strictMatTargets = ['Mirrorstone']; }
-        else if (targetItem === 'Slime shield') { wpTargets = ['Slime shield']; strictMatTargets = ['Iron ore']; }
-        else if (targetItem === "Sorcerer's stone") { wpTargets = ["Sorcerer's stone"]; strictMatTargets = ['670G']; }
-        else { alert(word('A05')); return null; }
-        const allMatTargets = isMillionaire ? broadMatTargets : strictMatTargets;
-        return itemJob('tk', (ranks, conds) => C.filterRanks(ranks, conds, [C.getChestRanksForItems(wpTargets), C.getChestRanksForItems(allMatTargets)], 0),
+        const isMillionaire = targetItem === 'Millionaire', isMonsterBox = itemGroup() === 'og5';
+        if (!isMillionaire && !isMonsterBox && !TK_MATERIALS.has(targetItem)) { alert(word('A05')); return null; }
+        const wpTargets = isMillionaire ? C.ITEMS_MILLIONAIRE : [targetItem];
+        const strictMatTargets = isMillionaire ? ['Gold bar', 'Orichalcum'] : isMonsterBox ? wpTargets : [TK_MATERIALS.get(targetItem)];
+        const broadMatTargets = isMillionaire ? C.ITEMS_MILLIONAIRE_BOX3.concat(strictMatTargets) : strictMatTargets;
+        const minSec = targetItem === "Pandora's box" ? 25 : 20, maxSec = minSec + 10;
+        return itemJob('tk', (ranks, conds) => C.filterRanks(ranks, conds, [C.getChestRanksForItems(wpTargets), C.getChestRanksForItems(broadMatTargets)], 0),
                        { targetItem, wpTargets, strictMatTargets, broadMatTargets, isMillionaire, isMonsterBox, minSec, maxSec, qlSec: sec });
     }
     function thirdJob() {

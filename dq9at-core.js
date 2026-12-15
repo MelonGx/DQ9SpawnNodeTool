@@ -63,11 +63,11 @@ const D_R=[
 ["Mini medal","ちいさなメダル"], ["Medicinal herb","やくそう"], ["Strong medicine","上やくそう"], ["Evac-u-bell","おもいでのすず"],
 ["Holy water","せいすい"], ["Magic water","まほうのせいすい"], ["Sage's elixir","けんじゃのせいすい"], ["Antidotal herb","どくけしそう"],
 ["Strong antidote","上どくけしそう"], ["Narspicious","あやかしそう"], ["Mystifying mixture","おかしなくすり"], ["Superior medicine","いやしそう"],
-["Moonwort bulb","まんげつそう"], ["Panacea","ばんのうくすり"], ["Perfect panacea","超ばんのうくすり"], ["Yggdrasil leaf","せかいじゅのは"],
+["Moonwort bulb","まんげつそう"], ["Panacea","ばんのうぐすり"], ["Perfect panacea","超ばんのうぐすり"], ["Yggdrasil leaf","せかいじゅのは"],
 ["Chimaera wing","キメラのつばさ"], ["Oaken club","こんぼう"], ["Pop socks","ニーソックス"], ["Silver bracelets","ぎんのリスト"],
 ["Bunny tail","うさぎのおまもり"], ["Royal soil","まりょくの土"], ["Lava lump","ようがんのカケラ"], ["Angel bell","天使のすず"],
 ["Silver platter","シルバートレイ"], ["Fisticup","げんこつダケ"], ["Iron nails","てつのクギ"], ["Gold ring","きんのゆびわ"],
-["Gold bracer","きんのプレスレット"], ["Iron mask","てっかめん"], ["Toad oil","ガマのあぶら"], ["Fisticup","げんこつダケ"],
+["Gold bracer","きんのブレスレット"], ["Iron mask","てっかめん"], ["Toad oil","ガマのあぶら"], ["Fisticup","げんこつダケ"],
 ["Iron ore","てっこうせき"], ["Slime shield","スライムトレイ"], ["Corundum","ルビーのげんせき"], ["Rockbomb shard","ばくだん石"],
 ["Flintstone","つけもの石"], ["Mirrorstone","かがみ石"], ["Resurrock","命の石"], ["Strength ring","ちからのゆびわ"],
 ["Agility ring","はやてのリング"], ["Manky mud","どくどくヘドロ"], ["Nectar","花のみつ"], ["Sorcerer's stone","ひらめきのジュエル"],
@@ -101,6 +101,10 @@ function atFromRng(rng) {return (rng >>> 16) & 0x7FFF;}
 function row4(t,rows,v,dft) {
   for (let i=0;i<rows;i++) {const b=i*4;if (v>=t[b]&&v<=t[b+1]) return[t[b+2],t[b+3]];}
   return dft;
+}
+function rowsHit(t,rows,lo,hi,v) {
+  for (let k=lo;k<=hi;k++) {const [a,b]=row4(t,rows,k,NO_ROW);if (v>=a&&v<=b) return true;}
+  return false;
 }
 const NO_ROW=[1,0];
 
@@ -273,8 +277,7 @@ const ONLY_MONSTERS = {
 
 function matchesOnlyMonFloor(env,floorMR,name){return MONSTER_DB[ONLY_MONSTERS[env][floorMR]].en===name;}
 
-const _elistWtL = new Uint8Array(256);
-const _elistWtU = new Uint8Array(256);
+const elistLU = new Uint8Array(256);
 
 function floorMRAt(baseMR,f) {return Math.min(12,baseMR+(f>>2));}
 
@@ -286,58 +289,28 @@ function getMonsterDisplayName(hx) {
 function elistTileStats(floor) {
   const open = (x, y) => overrides.isOpenTile(floor.grid, x, y);
   let W = 0, X = 0;
-  let wtCount = 0;
-
   for (let y=0;y<floor.height;y++) {
     for (let x=0;x<floor.width;x++) {
-      if (open(x, y)) {
-        W++;
-        const L = (x>0 && open(x-1, y)) ? 1 : 0;
-        const U = (y>0 && open(x, y-1)) ? 1 : 0;
-        X +=(L+U);
-        _elistWtL[wtCount] = L;
-        _elistWtU[wtCount] = U;
-        wtCount++;
-      }
+      if (!open(x, y)) continue;
+      const LU = (x>0 && open(x-1, y) ? 1 : 0) + (y>0 && open(x, y-1) ? 1 : 0);
+      elistLU[W++] = LU;
+      X += LU;
     }
   }
-
-  const C = 4128-(W*16+X*8);
-  let A,B,D;
-
-  if (C >= 0) {
-    A = 4896+(W*16)+(X*8);
-    B = X;
-    D = 0;
-  } else {
-    A = 9016;
-    B = (9016-4896-(W*16))>>3;
-    D = 0;
-    let B_pool = B;
-
-    for (let i=0;i<wtCount;i++) {
-      if (B_pool<=0) {
-        D++;
-      } else {
-        if (_elistWtL[i]) B_pool--;
-        if (_elistWtU[i] && B_pool>0) B_pool--;
-      }
-    }
-  }
-  return {A,B,D};
+  const C = W*16+X*8;
+  if (C <= 4128) return {A:4896+C, B:X, D:0};
+  const B = (9016-4896-W*16)>>3;
+  let B_pool = B, i = 0;
+  while (i<W && B_pool>0) B_pool -= elistLU[i++];
+  return {A:9016, B, D:W-i};
 }
 
 function getFloorElistInfo(map,f) {
   const envType = map.env;
-  const baseMR = map.smr;
-  let floorMR = floorMRAt(baseMR,f);
+  const floorMR = floorMRAt(map.smr,f);
 
   const gArr = G_VALUES[envType];
   const G = gArr ? gArr[floorMR] : 0;
-  const omArr = ONLY_MONSTERS[envType];
-  const onlyMonId = omArr ? omArr[floorMR] : "";
-  const onlyMon = onlyMonId && MONSTER_DB[onlyMonId] ? getMonsterDisplayName(onlyMonId) : "Unknown";
-  const strOnly = EL_ONLY;
 
   const floor = map.floors[f];
   const {A,B,D} = floor.cache.elist ||(floor.cache.elist = elistTileStats(floor));
@@ -354,34 +327,39 @@ function getFloorElistInfo(map,f) {
   if (ElistOfs<=0x2B30) {
     if (D !== 0) state = EL_P;
   } else if (ElistOfs>=0x2B34) {
-    const isExc1 = isIce10_12 || isRuins3;
+    const onlyMonId = ONLY_MONSTERS[envType] && ONLY_MONSTERS[envType][floorMR];
+    const onlyMon = MONSTER_DB[onlyMonId] ? getMonsterDisplayName(onlyMonId) : "Unknown";
     const isExc2 = (envType===2&&floorMR===7)||(envType===5&&(floorMR===3||floorMR===4))||(envType===3&&floorMR===2)||(envType===4&&floorMR===4);
-    const isExc4 = isIce1;
     const isExc5 =(envType===1&&floorMR===1);
     const EL_diff = Math.floor((ElistOfs-0x2B34)/20);
     switch (EL_diff) {
-      case 0: state = (isExc1||isExc4) ? (D!== 0?EL_P:null) : EL_4;break;
+      case 0: state = F===7 ? (D!== 0?EL_P:null) : EL_4;break;
       case 1: state = EL_3;break;
       case 2: state = isExc5 ? EL_3+EL_NP : EL_2;break;
-      case 3: state = isExc5 ? EL_3+EL_NM : `${onlyMon}${strOnly}`;break;
-      case 4: state = isExc5 ? EL_3+EL_NC : (isExc4||isExc2?`${onlyMon}${strOnly}${EL_NP}`:EL_0);break;
-      case 5: state = isExc5 ? EL_2+EL_NC : (isExc4||isExc2?`${onlyMon}${strOnly}${EL_NM}`:EL_0+EL_NP);break;
-      case 6: state = (isExc4||isExc2||isExc5) ? `${onlyMon}${strOnly}${EL_NC}` : EL_0+EL_NM;break;
+      case 3: state = isExc5 ? EL_3+EL_NM : `${onlyMon}${EL_ONLY}`;break;
+      case 4: state = isExc5 ? EL_3+EL_NC : (isIce1||isExc2?`${onlyMon}${EL_ONLY}${EL_NP}`:EL_0);break;
+      case 5: state = isExc5 ? EL_2+EL_NC : (isIce1||isExc2?`${onlyMon}${EL_ONLY}${EL_NM}`:EL_0+EL_NP);break;
+      case 6: state = (isIce1||isExc2||isExc5) ? `${onlyMon}${EL_ONLY}${EL_NC}` : EL_0+EL_NM;break;
       default: state = EL_0+EL_NC;break;
     }
   }
   return{state};
 }
 
+const elistClassCache = new Map();
 function classifyElistState(st) {
   st = ''+st;
-  if (st.includes(EL_0) && !st.includes(EL_P)) return {kind:'none'};
-  if (st.includes(EL_ONLY)) return {kind:'only'};
-  if (st.includes(EL_4)) return {kind:'reduced',count:4};
-  if (st.includes(EL_3)) return {kind:'reduced',count:3};
-  if (st.includes(EL_2)) return {kind:'reduced',count:2};
-  if (st.includes(EL_P)) return {kind:'partial'};
-  return {kind:'normal'};
+  let c = elistClassCache.get(st);
+  if (c) return c;
+  if (st.includes(EL_0) && !st.includes(EL_P)) c = {kind:'none'};
+  else if (st.includes(EL_ONLY)) c = {kind:'only'};
+  else if (st.includes(EL_4)) c = {kind:'reduced',count:4};
+  else if (st.includes(EL_3)) c = {kind:'reduced',count:3};
+  else if (st.includes(EL_2)) c = {kind:'reduced',count:2};
+  else if (st.includes(EL_P)) c = {kind:'partial'};
+  else c = {kind:'normal'};
+  elistClassCache.set(st, c);
+  return c;
 }
 
 const calcPointWalkCost = overrides && overrides.calcPointWalkCost;
@@ -447,6 +425,7 @@ function calcCrossFloorChestRouteCost(eng,wpFloor,wpIdx,targets){
   if(prefix===null)return reportWalk(null);
   const fl=eng.floors[wpFloor];
   const wpPts=wpIdx.map(b=>[fl.chests[b].x,fl.chests[b].y]);
+  const targetOrders=listVisitOrders(targets.length);
   let best=null;
   for(const ord of listVisitOrders(wpPts.length)){
     let cx=fl.up.x,cy=fl.up.y,wp=NO_WALK;
@@ -457,7 +436,7 @@ function calcCrossFloorChestRouteCost(eng,wpFloor,wpIdx,targets){
     }
     if(wp===null)continue;
     let segBest=null;
-    for(const tOrd of listVisitOrders(targets.length)){
+    for(const tOrd of targetOrders){
       let f=wpFloor,x=cx,y=cy,seg=NO_WALK;
       for(const ti of tOrd){
         const t=targets[ti];
@@ -508,17 +487,13 @@ const BQ_FQ_LO = new Int32Array(256);
 const BQ_FQ_HI = new Int32Array(256);
 
 function hasConditionValue(raw) {
-  return raw !== null && raw !== undefined && String(raw).trim() !== "";
-}
-
-function isValidBaseQuality(value) {
-  return Number.isInteger(value) && value >= BQ_MIN && value <= BQ_MAX;
+  return raw != null && String(raw).trim() !== "";
 }
 
 function parseBaseQuality(raw) {
   if (!hasConditionValue(raw)) return null;
   const value = Number(String(raw).trim());
-  return isValidBaseQuality(value) ? value : NaN;
+  return Number.isInteger(value) && value >= BQ_MIN && value <= BQ_MAX ? value : NaN;
 }
 
 function parseLocationCode(raw) {
@@ -537,7 +512,6 @@ function getLocationBQFilters(conds) {
 
 function getLocationMax(finalQuality) {
   for (const band of LOCATION_FQ_BANDS) if (finalQuality <= band.fqMax) return band.locationMax;
-  return LOCATION_FQ_BANDS[LOCATION_FQ_BANDS.length - 1].locationMax;
 }
 
 function locationFromR3(r3,finalQuality) {return (r3 % getLocationMax(finalQuality)) + 1;}
@@ -545,12 +519,6 @@ function locationFromR3(r3,finalQuality) {return (r3 % getLocationMax(finalQuali
 function calcFinalQuality(baseQ,r1) {
   const final = baseQ + Math.trunc(r1 % BQ_MODULO[baseQ] - BQ_TENTH[baseQ]);
   return final < BQ_MIN ? BQ_MIN : final > BQ_MAX ? BQ_MAX : final;
-}
-
-function getFinalQualityBounds(rawBaseQ) {
-  const baseQ = parseBaseQuality(rawBaseQ);
-  if (!isValidBaseQuality(baseQ)) return null;
-  return {baseQ,minFinalQ:BQ_FQ_LO[baseQ],maxFinalQ:BQ_FQ_HI[baseQ]};
 }
 
 for (let b = BQ_MIN; b <= BQ_MAX; b++) {
@@ -571,87 +539,69 @@ const bqScanRangeCache = {};
 function getBaseQScanRange(fqMin,fqMax) {
   const key = fqMin + ':' + fqMax;
   let r = bqScanRangeCache[key];
-  if (r) return r;
-  let lo = BQ_MIN, hi = BQ_MAX;
-  while (lo <= BQ_MAX && BQ_FQ_HI[lo] < fqMin) lo++;
-  while (hi >= BQ_MIN && BQ_FQ_LO[hi] > fqMax) hi--;
-  r = bqScanRangeCache[key] = Object.freeze({lo,hi});
+  if (!r) {
+    let lo = BQ_MIN, hi = BQ_MAX;
+    while (lo <= BQ_MAX && BQ_FQ_HI[lo] < fqMin) lo++;
+    while (hi >= BQ_MIN && BQ_FQ_LO[hi] > fqMax) hi--;
+    r = bqScanRangeCache[key] = {lo,hi};
+  }
   return r;
 }
 
 let SEED_TO_TIMERS_CACHE = null;
 
-function ensureSeedTimerCache() {
-  if (SEED_TO_TIMERS_CACHE) return;
-  SEED_TO_TIMERS_CACHE = {};
-  for (let t = 0; t < 65536; t++) {var _SEED_TO_TIMERS_CACHE,_SEED_TO_TIMERS_CACHE2;
-    const x1 = lcg(t);
-    const x2 = lcg(x1);
-    const s = atFromRng(x2);
-    ((_SEED_TO_TIMERS_CACHE2=(_SEED_TO_TIMERS_CACHE=SEED_TO_TIMERS_CACHE)[s])!==null&&_SEED_TO_TIMERS_CACHE2!==void 0?_SEED_TO_TIMERS_CACHE2:_SEED_TO_TIMERS_CACHE[s]=[]).push(t);
+function getSeedTimers(seed) {
+  if (!SEED_TO_TIMERS_CACHE) {
+    SEED_TO_TIMERS_CACHE = {};
+    for (let t = 0; t < 65536; t++) {
+      const s = atFromRng(lcg(lcg(t)));
+      (SEED_TO_TIMERS_CACHE[s] || (SEED_TO_TIMERS_CACHE[s] = [])).push(t);
+    }
   }
+  return SEED_TO_TIMERS_CACHE[seed] || [];
 }
 
 function timerToR1R3(timer) {
   const x1 = lcg(timer);
-  const x2 = lcg(x1);
-  const x3 = lcg(x2);
-  return {r1:atFromRng(x1),r3:atFromRng(x3)};
+  return {r1:atFromRng(x1),r3:atFromRng(lcg(lcg(x1)))};
 }
 
 function calcLocations(seed,rStr) {
   const {fqMin,fqMax} = RANKS[rStr] || {fqMin:BQ_MIN,fqMax:BQ_MAX};
-  const seenLocations = {};
-  const outputOrder = [];
-
-  ensureSeedTimerCache();
-  const timers = SEED_TO_TIMERS_CACHE[seed] || [];
-
+  const seenLocations = {}, outputOrder = [];
   const addLoc = (timer,loc,bqs) => {
-    if (!seenLocations[loc]) {
-      const minBq = Math.min(...bqs);
-      seenLocations[loc] = new Set();
-      outputOrder.push({timer,location:loc,minBq});
+    let set = seenLocations[loc];
+    if (!set) {
+      set = seenLocations[loc] = new Set();
+      outputOrder.push({timer,location:loc,minBq:bqs[0]});
     }
-    for (const bq of bqs) seenLocations[loc].add(bq);
+    for (const bq of bqs) set.add(bq);
   };
-
   const scan = getBaseQScanRange(fqMin,fqMax);
-
-  for (const timer of timers) {
+  for (const timer of getSeedTimers(seed)) {
     const {r1,r3} = timerToR1R3(timer);
     const locToBq = {};
-    for (let baseQ = scan.lo; baseQ <= scan.hi; baseQ++) {var _locToBq$calcLoc;
+    for (let baseQ = scan.lo; baseQ <= scan.hi; baseQ++) {
       const finalQ = calcFinalQuality(baseQ,r1);
       if (finalQ < fqMin || finalQ > fqMax) continue;
       const calcLoc = locationFromR3(r3,finalQ);
-      ((_locToBq$calcLoc=locToBq[calcLoc])!==null&&_locToBq$calcLoc!==void 0?_locToBq$calcLoc:locToBq[calcLoc]=[]).push(baseQ);
+      (locToBq[calcLoc] || (locToBq[calcLoc] = [])).push(baseQ);
     }
     for (const loc in locToBq) addLoc(timer,+loc,locToBq[loc]);
   }
-
-  const q15 = QUEST015_EXC;
-  if (isQuest015InFQRange(seed,fqMin,fqMax)) addLoc(QUEST015,q15.loc,[q15.bqFill]);
+  if (isQuest015InFQRange(seed,fqMin,fqMax)) addLoc(QUEST015,QUEST015_EXC.loc,[QUEST015_EXC.bqFill]);
 
   outputOrder.sort((a, b) => {
     if (a.timer === QUEST015) return 1;
     if (b.timer === QUEST015) return -1;
-    if (a.timer !== b.timer) return a.timer - b.timer;
-    return a.minBq - b.minBq;
+    return a.timer !== b.timer ? a.timer - b.timer : a.minBq - b.minBq;
   });
-
   return {outputOrder, seenLocations};
 }
 
-let _cachedLocData = null;
-let _cachedLocSeed = null;
-let _cachedLocRankKey = null;
+let _cachedLocData = null, _cachedLocSeed = null, _cachedLocRankKey = null;
 
-function resetLocationCache() {
-  _cachedLocData = null;
-  _cachedLocSeed = null;
-  _cachedLocRankKey = null;
-}
+function resetLocationCache() {_cachedLocData = _cachedLocSeed = _cachedLocRankKey = null;}
 
 function getLocDataCached(seed,targetRankKey) {
   if (!Number.isInteger(seed) || seed < 0 || seed > LOCATION_SEED_MAX || targetRankKey == null) return null;
@@ -673,12 +623,12 @@ function matchesLocationBQ(locData,locNum,targetLocNum,targetBqNum) {
 function hex(n, width) {return n.toString(16).toUpperCase().padStart(width,'0');}
 
 function buildOnlyMonExpectedStr(conds) {
-  if (!((conds!==null&&conds!==void 0)&&conds.onlyMon))return'';
-  return (conds.onlyMon) + EL_ONLY;
+  if (!(conds && conds.onlyMon)) return '';
+  return conds.onlyMon + EL_ONLY;
 }
 
 function resolveRankKey(rStr,rankNum) {
-  return RANKS[rStr] ? rStr : (RANKS["0x"+rStr]?"0x"+rStr:((rankNum!==undefined&&RANKS[rankNum])?rankNum:null));
+  return RANKS[rStr] ? rStr : rankNum !== undefined && RANKS[rankNum] ? rankNum : null;
 }
 
 function checkBasicConds(searchEngine,conds) {
@@ -694,127 +644,84 @@ function checkBasicConds(searchEngine,conds) {
 }
 
 function isCombinedElistMonsterSearch(conds) {
-  return !!((conds!==null&&conds!==void 0)&&conds.onlyMon)&&['2','3','4','PARTIAL_NONE'].includes(conds.elist);
+  return !!(conds && conds.onlyMon) && ['2','3','4','PARTIAL_NONE'].includes(conds.elist);
 }
 
 function checkOnlyMonPossible(searchEngine,conds) {
-  if (!((conds!==null&&conds!==void 0)&&conds.onlyMon))return true;
-  let baseMR = searchEngine.smr;
-  let maxFloorMR = floorMRAt(baseMR, searchEngine.floorCount-1);
-  for (let fMR = baseMR; fMR <= maxFloorMR; fMR++) {
-    if (matchesOnlyMonFloor(searchEngine.env,fMR,conds.onlyMon)) return true;
-  }
+  if (!(conds && conds.onlyMon)) return true;
+  const baseMR = searchEngine.smr, maxFloorMR = floorMRAt(baseMR, searchEngine.floorCount-1);
+  for (let fMR = baseMR; fMR <= maxFloorMR; fMR++) if (matchesOnlyMonFloor(searchEngine.env,fMR,conds.onlyMon)) return true;
   return false;
 }
 
 function checkLocationBQ(seed,conds,searchFilterLoc,targetRankKey) {
-  const filters = getLocationBQFilters(conds);
-  if (!filters.valid) return {match: false};
-
-  const targetLocNum = filters.location;
-  const targetBqNum = filters.baseQ;
-  if (targetLocNum === null && targetBqNum === null && !searchFilterLoc) return {match: true};
-  if (seed > LOCATION_SEED_MAX || targetRankKey == null) return {match: false};
+  const {location,baseQ,valid} = getLocationBQFilters(conds);
+  if (!valid) return false;
+  if (location === null && baseQ === null && !searchFilterLoc) return true;
+  if (seed > LOCATION_SEED_MAX || targetRankKey == null) return false;
 
   const locData = getLocDataCached(seed, targetRankKey);
-  if (!locData || locData.outputOrder.length === 0) return {match: false};
-
-  if (targetLocNum !== null || targetBqNum !== null) {
-    let targetFound = false;
-    for (const locObj of locData.outputOrder) {
-      if (matchesLocationBQ(locData, locObj.location, targetLocNum, targetBqNum)) {
-        targetFound = true;
-        break;
-      }
-    }
-    if (!targetFound) return {match: false};
+  if (!locData || locData.outputOrder.length === 0) return false;
+  if (location !== null || baseQ !== null) {
+    let found = false;
+    for (const o of locData.outputOrder) if (matchesLocationBQ(locData, o.location, location, baseQ)) {found = true;break;}
+    if (!found) return false;
   }
-
-  return {match:true};
+  return true;
 }
 
 function checkUltimateCondsMatch(engine,seed,targetRankKey,conds,searchFilterLoc) {
   resetLocationCache();
-  if (!checkBasicConds(engine,conds)) return false;
-  if (!checkLocationBQ(seed,conds,searchFilterLoc,targetRankKey).match) return false;
-  return true;
+  return checkBasicConds(engine,conds) && checkLocationBQ(seed,conds,searchFilterLoc,targetRankKey);
 }
 
 function evalElistFloorHit(searchEngine,f,info,elistCond) {
   const {kind, count} = classifyElistState(info.state);
   const targetCount = kind === 'reduced' ? count : 0;
-  let isElistHit = false;
+  return targetCount > 0 && elistCond === String(targetCount)
+    || elistCond === 'PARTIAL_NONE' && kind === 'partial'
+    || elistCond === 'ONLY' && kind === 'only'
+    || elistCond === 'NONE' && kind === 'none'
+    || elistCond === 'SIZE_15' && searchEngine.floors[f].width === 15;
+}
 
-  if (targetCount > 0 && elistCond === String(targetCount)) isElistHit = true;
-
-  if (!isElistHit && elistCond) {
-    if (elistCond === 'PARTIAL_NONE' && kind === 'partial') isElistHit = true;
-    else if (elistCond === 'ONLY' && kind === 'only') isElistHit = true;
-    else if (elistCond === 'NONE' && kind === 'none') isElistHit = true;
-    else if (elistCond === 'SIZE_15' && searchEngine.floors[f].width === 15) isElistHit = true;
-  }
-  return isElistHit;
+function noteElistHit(result,f,done) {
+  if (done) return false;
+  if (result.jumpToFloor === -1) result.jumpToFloor = f;
+  return true;
 }
 
 function checkElistAndD(searchEngine, conds, _onlyMonExpectedStr) {
-  let result = {match:true, jumpToFloor:-1};
-  if (!(conds.elist || conds.onlyMon)) return result;
+  const result = {match:true, jumpToFloor:-1};
+  const elist = conds.elist, multi = elist === 'MULTI_SPECIAL';
+  if (!(elist || conds.onlyMon)) return result;
 
   const isCombinedSearch = isCombinedElistMonsterSearch(conds);
-  let elistMatched = !conds.elist;
-  let onlyMatched = !conds.onlyMon;
-
-  if (isCombinedSearch) {
-    elistMatched = false;
-    onlyMatched = false;
-  }
-
-  let specialFloorCount = 0;
-  const currentMapSpecials = [];
-  const envType = searchEngine.env;
-  const baseMR = searchEngine.smr;
+  let elistMatched = !elist, onlyMatched = !conds.onlyMon;
+  const specials = [];
+  const envType = searchEngine.env, baseMR = searchEngine.smr;
 
   for (let f = 0; f < searchEngine.floorCount; f++) {
-    let info = getFloorElistInfo(searchEngine, f);
+    const info = getFloorElistInfo(searchEngine, f);
     if (!info.state) continue;
 
-    const isElistHit = evalElistFloorHit(searchEngine, f, info, conds.elist);
-
-    const isCombinedMatchedThisFloor = isCombinedSearch && isElistHit &&
-      matchesOnlyMonFloor(envType,floorMRAt(baseMR,f),conds.onlyMon);
-
-    specialFloorCount++;
-    currentMapSpecials.push(f);
+    const isElistHit = evalElistFloorHit(searchEngine, f, info, elist);
+    const onlyHit = !isCombinedSearch && conds.onlyMon && info.state.includes(_onlyMonExpectedStr);
+    if (!multi && !isElistHit && !onlyHit) continue;
+    if (isCombinedSearch && !matchesOnlyMonFloor(envType, floorMRAt(baseMR, f), conds.onlyMon)) continue;
+    if (multi) specials.push(f);
 
     if (isCombinedSearch) {
-      if (isCombinedMatchedThisFloor) {
-        if (!elistMatched) {
-          elistMatched = true;
-          onlyMatched = true;
-          if (result.jumpToFloor === -1) result.jumpToFloor = f;
-        }
-      }
+      if (noteElistHit(result, f, elistMatched)) elistMatched = onlyMatched = true;
     } else {
-      if (conds.elist && conds.elist !== 'MULTI_SPECIAL' && isElistHit) {
-        if (!elistMatched) {
-          elistMatched = true;
-          if (result.jumpToFloor === -1) result.jumpToFloor = f;
-        }
-      }
-      if (conds.onlyMon && info.state.includes(_onlyMonExpectedStr)) {
-        if (!onlyMatched) {
-          onlyMatched = true;
-          if (result.jumpToFloor === -1) result.jumpToFloor = f;
-        }
-      }
+      if (elist && !multi && isElistHit && noteElistHit(result, f, elistMatched)) elistMatched = true;
+      if (onlyHit && noteElistHit(result, f, onlyMatched)) onlyMatched = true;
     }
   }
 
-  if (conds.elist === 'MULTI_SPECIAL') {
-    if (specialFloorCount >= 2) {
-      elistMatched = true;
-      if (result.jumpToFloor === -1 && currentMapSpecials.length > 0) result.jumpToFloor = currentMapSpecials[0];
-    } else {elistMatched = false;}
+  if (multi) {
+    elistMatched = specials.length >= 2;
+    if (elistMatched && result.jumpToFloor === -1) result.jumpToFloor = specials[0];
   }
 
   if (!elistMatched || !onlyMatched) result.match = false;
@@ -822,65 +729,37 @@ function checkElistAndD(searchEngine, conds, _onlyMonExpectedStr) {
 }
 
 function rankCanDropInMRRange(r, numMin, numMax) {
-  for (let num = numMin; num <= numMax; num++) {
-    const cMin = D_F[(num - 1) * 4 + 1];
-    const cMax = D_F[(num - 1) * 4 + 2];
-    if (r >= cMin && r <= cMax) return true;
-  }
+  for (let num = numMin; num <= numMax; num++) if (r >= D_F[(num - 1) * 4 + 1] && r <= D_F[(num - 1) * 4 + 2]) return true;
   return false;
 }
 
 function getRankSMRInfo(rank, conds) {
-  let rStr = hex(rank, 2);
+  const c = conds || {}, outside = (v, lo, hi) => v < lo || v > hi;
 
-  if (conds && hasConditionValue(conds.bq)) {
-    const bounds = getFinalQualityBounds(conds.bq);
-    if (!bounds) return null;
-    const {minFinalQ, maxFinalQ} = bounds;
-    const rankInfo = RANKS[rStr];
-    if (rankInfo &&(maxFinalQ < rankInfo.fqMin || minFinalQ > rankInfo.fqMax)) return null;
+  if (hasConditionValue(c.bq)) {
+    const bq = parseBaseQuality(c.bq), rankInfo = RANKS[hex(rank, 2)];
+    if (Number.isNaN(bq) || rankInfo && (BQ_FQ_HI[bq] < rankInfo.fqMin || BQ_FQ_LO[bq] > rankInfo.fqMax)) return null;
   }
 
   const [minSMR, maxSMR] = row4(D_C, 8, rank, [1, 9]);
-
-  if ((conds!==null&&conds!==void 0)&&conds.monster){
-    let targetSMR = parseInt(conds.monster);
-    if (targetSMR < minSMR || targetSMR > maxSMR) return null;
-  }
+  if (c.monster && outside(parseInt(c.monster), minSMR, maxSMR)) return null;
 
   const [floorLo, floorHi] = row4(D_B, 9, rank, [2, 16]);
-  let maxFloorCount = floorHi;
-  if ((conds!==null&&conds!==void 0)&&conds.depth){
-    let d = parseInt(conds.depth);
-    if (d < floorLo || d > floorHi) return null;
-    maxFloorCount = d;
-  }
-  if ((conds!==null&&conds!==void 0)&&conds.depth2){
-    let d2 = parseInt(conds.depth2);
-    if (d2 > floorHi) return null;
-  }
+  if (c.depth && outside(parseInt(c.depth), floorLo, floorHi)) return null;
+  if (c.depth2 && parseInt(c.depth2) > floorHi) return null;
 
   const [minBoss, maxBoss] = row4(D_D, 9, rank, [1, 12]);
-  if ((conds!==null&&conds!==void 0)&&conds.boss){
-    let b = parseInt(conds.boss);
-    if (b < minBoss || b > maxBoss) return null;
+  if (c.boss && outside(parseInt(c.boss), minBoss, maxBoss)) return null;
+
+  if (c.lv) {
+    const pick = (v, dft) => v ? parseInt(v) : dft, clampLv = v => v < 1 ? 1 : v > 99 ? 99 : v;
+    const base = (b, d, s) => (b + d + s - 4) * 3;
+    const lvLo = clampLv(base(pick(c.boss, minBoss), pick(c.depth, floorLo), pick(c.monster, minSMR)) - 5);
+    const lvHi = clampLv(base(pick(c.boss, maxBoss), pick(c.depth, floorHi), pick(c.monster, maxSMR)) + 5);
+    if (outside(parseInt(c.lv), lvLo, lvHi)) return null;
   }
 
-  if ((conds!==null&&conds!==void 0)&&conds.lv){
-    const clampLv = v => v < 1 ? 1 : v > 99 ? 99 : v;
-    let dLo = conds.depth ? parseInt(conds.depth) : floorLo;
-    let dHi = conds.depth ? parseInt(conds.depth) : floorHi;
-    let sLo = conds.monster ? parseInt(conds.monster) : minSMR;
-    let sHi = conds.monster ? parseInt(conds.monster) : maxSMR;
-    let bLo = conds.boss ? parseInt(conds.boss) : minBoss;
-    let bHi = conds.boss ? parseInt(conds.boss) : maxBoss;
-    let lvLo = clampLv((bLo + dLo + sLo - 4) * 3 - 5);
-    let lvHi = clampLv((bHi + dHi + sHi - 4) * 3 + 5);
-    let L = parseInt(conds.lv);
-    if (L < lvLo || L > lvHi) return null;
-  }
-
-  return {minSMR, maxSMR, maxFloorCount, minBoss, maxBoss};
+  return {minSMR, maxSMR, maxFloorCount: c.depth ? parseInt(c.depth) : floorHi, minBoss, maxBoss};
 }
 
 function filterRanks(ranksToSearch, conds, chestRankGroups, targetFloorOffset) {
@@ -896,68 +775,35 @@ function filterRanks(ranksToSearch, conds, chestRankGroups, targetFloorOffset) {
 
     if (chestRankGroups) {
       if (chestRankGroups.length === 0) return true;
-      let minFloor = 0;
-      let maxFloor = maxFloorCount - 1;
+      let minFloor = 0, maxFloor = maxFloorCount - 1;
       if (targetFloorOffset != null) {
         minFloor = maxFloor = targetFloorOffset * 4;
         if (maxFloorCount <= minFloor) return false;
       }
-      const minPossibleNum = floorMRAt(minSMR, minFloor);
-      const maxPossibleNum = floorMRAt(maxSMR, maxFloor);
-      return chestRankGroups.every(group => group.some(r => rankCanDropInMRRange(r, minPossibleNum, maxPossibleNum)));
+      const minNum = floorMRAt(minSMR, minFloor), maxNum = floorMRAt(maxSMR, maxFloor);
+      return chestRankGroups.every(group => group.some(r => rankCanDropInMRRange(r, minNum, maxNum)));
     }
 
-    if (conds.prefix) {
-      const p = parseInt(conds.prefix);
-      let ok = false;
-      for (let smr = minSMR; smr <= maxSMR && !ok; smr++) {
-        const [pLo, pHi] = row4(D_H, 5, smr, NO_ROW);
-        if (p >= pLo && p <= pHi) ok = true;
-      }
-      if (!ok) return false;
-    }
+    if (conds.prefix && !rowsHit(D_H, 5, minSMR, maxSMR, parseInt(conds.prefix))) return false;
+    if (conds.suffix && !rowsHit(D_I, 4, minBoss, maxBoss, parseInt(conds.suffix))) return false;
 
-    if (conds.suffix) {
-      const sf = parseInt(conds.suffix);
-      let ok = false;
-      for (let b = minBoss; b <= maxBoss && !ok; b++) {
-        const [sLo, sHi] = row4(D_I, 4, b, NO_ROW);
-        if (sf >= sLo && sf <= sHi) ok = true;
-      }
-      if (!ok) return false;
-    }
-
-    let maxFloor = maxFloorCount - 1;
-
+    const maxFloor = maxFloorCount - 1;
     if (conds.hasBoxCond) {
-      let maxPossibleNum = floorMRAt(maxSMR, maxFloor);
+      const maxPossibleNum = floorMRAt(maxSMR, maxFloor);
       for (let r = 10; r >= 1; r--) if (conds.reqBox[r] > 0 && !rankCanDropInMRRange(r, minSMR, maxPossibleNum)) return false;
     }
+    if (!conds.onlyMon) return true;
 
-    if (conds.onlyMon) {
-      let targetEnv = conds.env ? parseInt(conds.env) : 0;
-      let isPossible = false;
-
-      for (let env = 1; env <= 5; env++) {
-        if (targetEnv && env !== targetEnv) continue;
-        for (let fMR = 1; fMR <= 12; fMR++) {
-          if (matchesOnlyMonFloor(env,fMR,conds.onlyMon)) {
-            let smrStart = conds.monster ? parseInt(conds.monster) : minSMR;
-            let smrEnd = conds.monster ? parseInt(conds.monster) : maxSMR;
-            for (let smr = smrStart; smr <= smrEnd; smr++) {
-              if (fMR >= smr && fMR <= floorMRAt(smr, maxFloor)) {
-                isPossible = true;
-                break;
-              }
-            }
-          }
-          if (isPossible) break;
-        }
-        if (isPossible) break;
+    const targetEnv = conds.env ? parseInt(conds.env) : 0;
+    const smrStart = conds.monster ? parseInt(conds.monster) : minSMR, smrEnd = conds.monster ? parseInt(conds.monster) : maxSMR;
+    for (let env = 1; env <= 5; env++) {
+      if (targetEnv && env !== targetEnv) continue;
+      for (let fMR = 1; fMR <= 12; fMR++) {
+        if (!matchesOnlyMonFloor(env,fMR,conds.onlyMon)) continue;
+        for (let smr = smrStart; smr <= smrEnd; smr++) if (fMR >= smr && fMR <= floorMRAt(smr, maxFloor)) return true;
       }
-      if (!isPossible) return false;
     }
-    return true;
+    return false;
   });
 }
 
@@ -973,12 +819,9 @@ const dispItem = en => T(en, itemName(en, 1));
 const dispText = (text, L) => text.replace(/\uE000([^\uE002]*)\uE002([^\uE001]*)\uE001/g, (_, en, jp) => L ? jp : en);
 
 function getChestRanksForItems(itemNames){
-  const ranks=[];
+  const ranks=[],want=new Set(itemNames);
   for(let r=1;r<=10;r++){
-    let startIdx=D_O[r-1],endIdx=D_O[r];
-    for(let i=startIdx;i<endIdx;i++){
-      if(itemNames.includes(D_R[D_Q[i]][0])&&!ranks.includes(r))ranks.push(r);
-    }
+    for(let i=D_O[r-1];i<D_O[r];i++)if(want.has(D_R[D_Q[i]][0])){ranks.push(r);break;}
   }
   return ranks;
 }
@@ -995,63 +838,56 @@ const minAstar = arr => {const m = Math.min(...arr.map(v => v == null ? Infinity
 
 const CHEST_TIMER_OFFSET = 5;
 
-const meetsQuickloadBasicReq = (eng, p, conds) => eng.floorCount >=(p.isB9F ? 9 : 3) && filterRanks([eng.rank], conds, [p.chestRanks], p.isB9F ? 2 : 0).length > 0;
+function itemRankFits(eng, p, conds, offset) {
+  const cache = p.rankFits || (p.rankFits = new Map());
+  if (!cache.has(eng.rank)) cache.set(eng.rank, filterRanks([eng.rank], conds, [p.chestRanks], offset).length > 0);
+  return cache.get(eng.rank);
+}
+
+const meetsQuickloadBasicReq = (eng, p, conds) => eng.floorCount >=(p.isB9F ? 9 : 3) && itemRankFits(eng, p, conds, p.isB9F ? 2 : 0);
 
 const ITEM_BASIC_REQS = {
   quickload: meetsQuickloadBasicReq,
   quickload9: meetsQuickloadBasicReq,
-  third: (eng, p, conds) => eng.floorCount >=(p.isS3 ? 14 : 4) && filterRanks([eng.rank], conds, [p.chestRanks], p.isS3 ? 3 : 0).length > 0,
+  third: (eng, p, conds) => eng.floorCount >=(p.isS3 ? 14 : 4) && itemRankFits(eng, p, conds, p.isS3 ? 3 : 0),
   jfire: eng => eng.smr === 9 && eng.floorCount >= 9,
   tk: eng => eng.floorCount >= 3,
 };
 
 const QL_MARK_5 = {sec: 0, mk: '⑤'}, QL_MARK_9 = {sec: 4, mk: '⑨'};
 const getQuickloadMark = (p) => (p.qlSec === 0 ? QL_MARK_5 : QL_MARK_9);
+const quickloadItemSet = p => p.checkSet || (p.checkSet = new Set(p.checkItems));
 const QL_SOLO = {sec: 1, mk: STR_SOLO}, QL_PARTY = {sec: 2, mk: STR_PARTY};
 
-const buildQuickloadResult = (eng, p, st) => {
-  if (st.useB10) return st.multi.length > 0 ? {isHit: true, multi: st.multi} : {isHit:false};
-  if (st.hitTypes.length === 0) return {isHit:false};
-  const res = {isHit: true, jumpFloor: st.firstHitFloor, text: st.hitTypes.join(' / '), astar: calcSameFloorChestChainCost(eng, st.astarFloor, st.astarBoxes)};
-  if (st.astarBoxes.length > p.reqCount) res.astarX3 = true;
-  return res;
-};
-
 function scanQuickloadFloors(eng, p, modeA, modeB) {
-  const checkSet = new Set(p.checkItems);
-  let hitTypes = [];
-  let firstHitFloor = -1;
-  let astarBoxes = null, astarFloor = -1;
+  const checkSet = quickloadItemSet(p), hitTypes = [], multi = [];
   const useB10 = p.isB9F;
-  const floors = useB10 ? [8, 9] : p.targetFloors;
-  const multi = [];
+  let firstHitFloor = -1, astarBoxes = null;
 
-  for (let f of floors) {
+  for (const f of useB10 ? [8, 9] : p.targetFloors) {
     if (f >= eng.floorCount) continue;
     let boxes = null, fText = '';
     for (let i = 0; i < 2; i++) {
       const mode = i === 0 ? modeA : modeB;
       if (!mode) break;
-      const names = eng.chestItems(f, mode.sec);
-      let cnt = 0;
-      const hitIdx = [];
-      for (let b = 0; b < names.length; b++) {
-        if (checkSet.has(names[b])) {cnt++; hitIdx.push(b);}
-      }
-      if (cnt < p.reqCount) continue;
-      const line = `B${f + 1}F ${mode.mk} x${cnt}`;
-      hitTypes.push(line);
-      fText = fText ? fText + ' / ' + line : line;
+      const names = eng.chestItems(f, mode.sec), hitIdx = [];
+      for (let b = 0; b < names.length; b++) if (checkSet.has(names[b])) hitIdx.push(b);
+      if (hitIdx.length < p.reqCount) continue;
+      const line = `B${f + 1}F ${mode.mk} x${hitIdx.length}`;
+      if (useB10) fText = fText ? fText + ' / ' + line : line;
+      else hitTypes.push(line);
       if (boxes === null) boxes = hitIdx;
     }
     if (boxes === null) continue;
-    if (firstHitFloor === -1) {
-      firstHitFloor = f;
-      astarFloor = f; astarBoxes = boxes;
-    }
     if (useB10) multi.push({floor: f, text: fText, astar: calcSameFloorChestChainCost(eng, f, boxes), isB10: f === 9, isX3: boxes.length > p.reqCount});
+    else if (firstHitFloor === -1) {firstHitFloor = f; astarBoxes = boxes;}
   }
-  return buildQuickloadResult(eng, p, {useB10, multi, hitTypes, firstHitFloor, astarFloor, astarBoxes});
+
+  if (useB10) return multi.length > 0 ? {isHit: true, multi} : {isHit:false};
+  if (hitTypes.length === 0) return {isHit:false};
+  const res = {isHit: true, jumpFloor: firstHitFloor, text: hitTypes.join(' / '), astar: calcSameFloorChestChainCost(eng, firstHitFloor, astarBoxes)};
+  if (astarBoxes.length > p.reqCount) res.astarX3 = true;
+  return res;
 }
 
 function scanWpFirstTwo(eng, fIdx, uniSec, wpSet, hits, soloIdx, partyIdx) {
@@ -1063,8 +899,8 @@ function scanWpFirstTwo(eng, fIdx, uniSec, wpSet, hits, soloIdx, partyIdx) {
     const s = soloNames[b], pp = partyNames[b];
     const sHit = wpSet.has(s), pHit = wpSet.has(pp);
     if (!sHit && !pHit) continue;
-    let t = uniSec != null ? `${uniSec + CHEST_TIMER_OFFSET}s` : (sHit && pHit) ? STR_BOTH : (pHit ? STR_PARTY : STR_SOLO);
-    let rName = CHEST_RANK[eng.floors[fIdx].chests[b].rank] || '?';
+    const t = uniSec != null ? `${uniSec + CHEST_TIMER_OFFSET}s` : (sHit && pHit) ? STR_BOTH : (pHit ? STR_PARTY : STR_SOLO);
+    const rName = CHEST_RANK[eng.floors[fIdx].chests[b].rank] || '?';
     hits.push(`B${fIdx + 1}F ${rName}${b + 1}: ${dispItem(pHit ? pp : s)} (${t})`);
     if (sHit) soloIdx.push(b);
     if (pHit) partyIdx.push(b);
@@ -1075,8 +911,7 @@ function scanWpFirstTwo(eng, fIdx, uniSec, wpSet, hits, soloIdx, partyIdx) {
 const JFIRE_WP_SET = new Set(["Sainted soma"]);
 const timerShift = p => p.qlSec == null ? [null, 0] : [p.qlSec, p.qlSec - 2];
 
-function getWpChestCases(uniSec, wpPartyIdx, wpSoloIdx) {
-  if (uniSec != null) return wpPartyIdx.length ? [wpPartyIdx] :(wpSoloIdx.length ? [wpSoloIdx] : []);
+function getWpChestCases(wpPartyIdx, wpSoloIdx) {
   const same = wpPartyIdx.length === wpSoloIdx.length && wpPartyIdx.every((v, i) => v === wpSoloIdx[i]);
   if (same) return wpPartyIdx.length ? [wpPartyIdx] : [];
   const cs = [];
@@ -1085,15 +920,22 @@ function getWpChestCases(uniSec, wpPartyIdx, wpSoloIdx) {
   return cs;
 }
 
+function setRouteCosts(result, costs) {
+  result.astar = minAstar(costs);
+  if (costs.length > 1) result.astarText = costs.map(fmtStepD).join(' / ');
+}
+
+function setWpTargetAstar(eng, o, wpFloor, fIdx, wpPartyIdx, wpSoloIdx) {
+  const c3 = eng.floors[fIdx].chests[2], tgt = [{g: fIdx, gx: c3.x, gy: c3.y}];
+  setRouteCosts(o, getWpChestCases(wpPartyIdx, wpSoloIdx).map(bx => calcCrossFloorChestRouteCost(eng, wpFloor, bx, tgt)));
+}
+
 function checkTKThirdChest(eng, floor, checkSec, laterSec, targets, laterTargets) {
   let valid = false, item = "", rank = "";
   if (eng.floorCount > floor && eng.floors[floor].chests.length >= 3) {
     item = eng.chestItem(floor, 2, checkSec);
     rank = CHEST_RANK[eng.floors[floor].chests[2].rank] || '?';
-    if (targets.includes(item)) {
-      const laterItem = eng.chestItem(floor, 2, laterSec);
-      if (!laterTargets.includes(laterItem)) valid = true;
-    }
+    valid = targets.includes(item) && !laterTargets.includes(eng.chestItem(floor, 2, laterSec));
   }
   return {valid, item, rank};
 }
@@ -1105,40 +947,30 @@ const DUNGEON_CHECKERS = {
   quickload9: (eng, p) => scanQuickloadFloors(eng, p, getQuickloadMark(p)),
 
   third: (eng, p) => {
-    let f1 = p.targetFloors[0], f2 = p.targetFloors[1];
-    if (eng.floors[f1].chests.length >= 3 && eng.floors[f2].chests.length >= 3) {
-      if (p.isS3 &&(eng.floors[f1].chests[2].rank !== 10 || eng.floors[f2].chests[2].rank !== 10)) {
-        return {isHit:false};
-      }
-      let p1 = eng.chestItem(f1, 2, 2);
-      let p2 = eng.chestItem(f2, 2, 2);
-      let r1 = CHEST_RANK[eng.floors[f1].chests[2].rank] || '?';
-      let r2 = CHEST_RANK[eng.floors[f2].chests[2].rank] || '?';
-
-      if (p.checkItems.includes(p1) && p.checkItems.includes(p2)) {
-        const res = {
-          isHit: true, jumpFloor: f1,
-          text: `B${f1 + 1}F ${r1}3: ${dispItem(p1)} / B${f2 + 1}F ${r2}3: ${dispItem(p2)}`
-        };
-        const up1 = eng.floors[f1].up, c1 = eng.floors[f1].chests[2], c2 = eng.floors[f2].chests[2];
-        const prefix = walkUpToFloor(eng, f1);
-        const forward = reportWalk(joinWalks(
-          prefix,
-          pointWalk(eng, f1, up1.x, up1.y, c1.x, c1.y),
-          crossFloorWalk(eng, f1, c1.x, c1.y, f2, c2.x, c2.y)
-        ));
-        const reverse = reportWalk(joinWalks(
-          prefix,
-          crossFloorWalk(eng, f1, up1.x, up1.y, f2, c2.x, c2.y),
-          crossFloorWalk(eng, f2, c2.x, c2.y, f1, c1.x, c1.y)
-        ));
-        const vals = [forward, reverse];
-        res.astar = minAstar(vals);
-        res.astarText = vals.map(fmtStepD).join(' / ');
-        return res;
-      }
-    }
-    return {isHit:false};
+    const [f1, f2] = p.targetFloors;
+    if (eng.floors[f1].chests.length < 3 || eng.floors[f2].chests.length < 3) return {isHit:false};
+    if (p.isS3 &&(eng.floors[f1].chests[2].rank !== 10 || eng.floors[f2].chests[2].rank !== 10)) return {isHit:false};
+    const p1 = eng.chestItem(f1, 2, 2), p2 = eng.chestItem(f2, 2, 2);
+    const r1 = CHEST_RANK[eng.floors[f1].chests[2].rank] || '?', r2 = CHEST_RANK[eng.floors[f2].chests[2].rank] || '?';
+    if (!p.checkItems.includes(p1) || !p.checkItems.includes(p2)) return {isHit:false};
+    const res = {
+      isHit: true, jumpFloor: f1,
+      text: `B${f1 + 1}F ${r1}3: ${dispItem(p1)} / B${f2 + 1}F ${r2}3: ${dispItem(p2)}`
+    };
+    const up1 = eng.floors[f1].up, c1 = eng.floors[f1].chests[2], c2 = eng.floors[f2].chests[2];
+    const prefix = walkUpToFloor(eng, f1);
+    const forward = reportWalk(joinWalks(
+      prefix,
+      pointWalk(eng, f1, up1.x, up1.y, c1.x, c1.y),
+      crossFloorWalk(eng, f1, c1.x, c1.y, f2, c2.x, c2.y)
+    ));
+    const reverse = reportWalk(joinWalks(
+      prefix,
+      crossFloorWalk(eng, f1, up1.x, up1.y, f2, c2.x, c2.y),
+      crossFloorWalk(eng, f2, c2.x, c2.y, f1, c1.x, c1.y)
+    ));
+    setRouteCosts(res, [forward, reverse]);
+    return res;
   },
 
   jfire: (eng, p) => {
@@ -1153,29 +985,17 @@ const DUNGEON_CHECKERS = {
 
       if (!wpMet ||(wpBoxCount >= 3 && eng.chestItem(wpFloor, 2, 2 + shift) === SOMA)) return null;
 
-      const targets = [];
+      let best = null;
       for (const fIdx of thirdFloors) {
         if (fIdx >= eng.floorCount || eng.floors[fIdx].chests.length < 3 || eng.floors[fIdx].chests[2].rank !== 10) continue;
         const pItem = eng.chestItem(fIdx, 2, 2 + shift);
         if (pItem !== SOMA && pItem !== ELIXIR) continue;
-        const target = {floor: fIdx, det: `B${fIdx + 1}F S3: ${dispItem(pItem)}`};
-        const c3 = eng.floors[fIdx].chests[2];
-        const tgt = [{g:fIdx, gx:c3.x, gy:c3.y}];
-        const vals = getWpChestCases(uniSec, wpPartyIdx, wpSoloIdx).map(bx => calcCrossFloorChestRouteCost(eng, wpFloor, bx, tgt));
-        target.astar = minAstar(vals);
-        if (vals.length === 2) target.astarText = `${fmtStepD(vals[0])} / ${fmtStepD(vals[1])}`;
-        targets.push(target);
+        const target = {det: `B${fIdx + 1}F S3: ${dispItem(pItem)}`};
+        setWpTargetAstar(eng, target, wpFloor, fIdx, wpPartyIdx, wpSoloIdx);
+        if (!best || (target.astar != null && (best.astar == null || target.astar < best.astar))) best = target;
+        if (!chooseShortest) break;
       }
-      if (targets.length === 0) return null;
-
-      let best = targets[0];
-      if (chooseShortest) {
-        for (let i = 1; i < targets.length; i++) {
-          const a = targets[i].astar == null ? Infinity : targets[i].astar;
-          const b = best.astar == null ? Infinity : best.astar;
-          if (a < b) best = targets[i];
-        }
-      }
+      if (!best) return null;
       const res = {isHit: true, jumpFloor: wpFloor, text: `${wpHits.join(' / ')} / ${best.det}`, astar: best.astar};
       if (best.astarText !== undefined) res.astarText = best.astarText;
       return res;
@@ -1191,94 +1011,44 @@ const DUNGEON_CHECKERS = {
   },
 
   tk: (eng, p) => {
-    let wpSet = new Set(p.wpTargets);
-    let wpMet = false, wpFloor = 2;
-    let wpHits = [];
-    let wpSoloIdx = [], wpPartyIdx = [];
+    const wpSet = p.wpSet || (p.wpSet = new Set(p.wpTargets)), wpHits = [], wpSoloIdx = [], wpPartyIdx = [];
     const [uniSec, shift] = timerShift(p);
-
-    let checkWp = (fIdx) => {
-      if (fIdx >= eng.floorCount) return false;
-      if (!scanWpFirstTwo(eng, fIdx, uniSec, wpSet, wpHits, wpSoloIdx, wpPartyIdx)) return false;
-      wpMet = true;
-      wpFloor = fIdx;
-      return true;
-    };
+    const checkWp = fIdx => fIdx < eng.floorCount && scanWpFirstTwo(eng, fIdx, uniSec, wpSet, wpHits, wpSoloIdx, wpPartyIdx);
 
     if (p.isMonsterBox) {
-      if (!checkWp(2)) return {isHit:false};
-
-      let c1Met = false, matDet = "", b3Rank;
-      if (eng.floorCount > 2 && eng.floors[2].chests.length >= 3) {
-        b3Rank = CHEST_RANK[eng.floors[2].chests[2].rank] || '?';
-        let foundSec = -1;
-
-        for (let s = p.minSec + shift; s <= p.maxSec + shift; s++) {
-          if (eng.chestItem(2, 2, s) === p.targetItem) {foundSec = s; break;}
-        }
-        if (foundSec !== -1) {
-          c1Met = true;
-          matDet = `B3F ${b3Rank}3 (${foundSec + CHEST_TIMER_OFFSET}s): ${dispItem(p.targetItem)}`;
-        }
-      }
-
-      if (c1Met) {
-        const c3 = eng.floors[2].chests[2];
-        const tgt = [{g:2, gx:c3.x, gy:c3.y}];
-        const vals = getWpChestCases(uniSec, wpPartyIdx, wpSoloIdx).map(bx => calcCrossFloorChestRouteCost(eng, 2, bx, tgt));
-        const res = {isHit: true, jumpFloor: 2, text: `${wpHits.join(' / ')} / ${matDet}`, astar: minAstar(vals)};
-        if (vals.length === 2) res.astarText = `${fmtStepD(vals[0])} / ${fmtStepD(vals[1])}`;
+      if (!checkWp(2) || eng.floors[2].chests.length < 3) return {isHit:false};
+      const b3Rank = CHEST_RANK[eng.floors[2].chests[2].rank] || '?';
+      for (let s = p.minSec + shift; s <= p.maxSec + shift; s++) {
+        if (eng.chestItem(2, 2, s) !== p.targetItem) continue;
+        const matDet = `B3F ${b3Rank}3 (${s + CHEST_TIMER_OFFSET}s): ${dispItem(p.targetItem)}`;
+        const res = {isHit: true, jumpFloor: 2, text: `${wpHits.join(' / ')} / ${matDet}`};
+        setWpTargetAstar(eng, res, 2, 2, wpPartyIdx, wpSoloIdx);
         return res;
       }
       return {isHit:false};
     }
 
-    if (!checkWp(2)) checkWp(3);
-    if (!wpMet) return {isHit:false};
+    const wpFloor = checkWp(2) ? 2 : checkWp(3) ? 3 : -1;
+    if (wpFloor === -1) return {isHit:false};
 
-    let c1Met = false, c2Met = false, matDet = "";
+    const strict = p.strictMatTargets, targetsFor = fl => p.isMillionaire && wpFloor !== fl ? p.broadMatTargets : strict;
+    const checkSec = (p.isMillionaire ? 2 : 8) + shift;
+    const labelText = p.isMillionaire ? "" : `(${checkSec + CHEST_TIMER_OFFSET}s)`;
+    const b3 = checkTKThirdChest(eng, 2, checkSec, 20+shift, targetsFor(2), strict);
+    const b4 = checkTKThirdChest(eng, 3, checkSec, 20+shift, targetsFor(3), strict);
+    if (!b3.valid && !b4.valid) return {isHit:false};
 
-    let currentB3Targets = p.isMillionaire ?(wpFloor === 2 ? p.strictMatTargets : p.broadMatTargets) : p.strictMatTargets;
-    let currentB4Targets = p.isMillionaire ?(wpFloor === 3 ? p.strictMatTargets : p.broadMatTargets) : p.strictMatTargets;
-
-    let checkSec = (p.isMillionaire ? 2 : 8) + shift;
-    let labelText = p.isMillionaire ? "" : `(${checkSec + CHEST_TIMER_OFFSET}s)`;
-
-    const {valid:b3V, item:pB3, rank:b3Rank} = checkTKThirdChest(eng, 2, checkSec, 20+shift,
-      currentB3Targets, p.isMillionaire ? p.strictMatTargets : currentB3Targets);
-
-    const {valid:b4V, item:pB4, rank:b4Rank} = checkTKThirdChest(eng, 3, checkSec, 20+shift,
-      currentB4Targets, p.isMillionaire ? p.strictMatTargets : currentB4Targets);
-
-    if (b3V && b4V) {c2Met = true; matDet = `B3F ${b3Rank}3 ${labelText}: ${dispItem(pB3)} / B4F ${b4Rank}3 ${labelText}: ${dispItem(pB4)}`;}
-    else if (b3V) {c1Met = true; matDet = `B3F ${b3Rank}3 ${labelText}: ${dispItem(pB3)}`;}
-    else if (b4V) {c1Met = true; matDet = `B4F ${b4Rank}3 ${labelText}: ${dispItem(pB4)}`;}
-
-    if (c1Met || c2Met) {
-      const res = {isHit: true, jumpFloor: wpFloor, text: `${wpHits.join(' / ')} / ${matDet}`};
-      const t3 = b3V ? {g: 2, gx: eng.floors[2].chests[2].x, gy: eng.floors[2].chests[2].y} : null;
-      const t4 = b4V ? {g: 3, gx: eng.floors[3].chests[2].x, gy: eng.floors[3].chests[2].y} : null;
-      const cases = getWpChestCases(uniSec, wpPartyIdx, wpSoloIdx);
-      if (cases.length === 1) {
-        if (c2Met) {
-          const a3 = calcCrossFloorChestRouteCost(eng, wpFloor, cases[0], [t3]);
-          const a4 = calcCrossFloorChestRouteCost(eng, wpFloor, cases[0], [t4]);
-          const ab = calcCrossFloorChestRouteCost(eng, wpFloor, cases[0], [t3, t4]);
-          res.astar = minAstar([a3, a4, ab]);
-          res.astarText = `${fmtStepD(a3)} / ${fmtStepD(a4)} / ${fmtStepD(ab)}`;
-        } else {
-          res.astar = calcCrossFloorChestRouteCost(eng, wpFloor, cases[0], [b3V ? t3 : t4]);
-        }
-      } else if (cases.length === 2) {
-        const vals = cases.map(bx => c2Met
-          ? minAstar([calcCrossFloorChestRouteCost(eng, wpFloor, bx, [t3]), calcCrossFloorChestRouteCost(eng, wpFloor, bx, [t4]), calcCrossFloorChestRouteCost(eng, wpFloor, bx, [t3, t4])])
-          : calcCrossFloorChestRouteCost(eng, wpFloor, bx, [b3V ? t3 : t4]));
-        res.astar = minAstar(vals);
-        res.astarText = `${fmtStepD(vals[0])} / ${fmtStepD(vals[1])}`;
-      }
-      return res;
-    }
-    return {isHit:false};
+    const c2Met = b3.valid && b4.valid;
+    const det = (name, c) => `${name} ${c.rank}3 ${labelText}: ${dispItem(c.item)}`;
+    const matDet = c2Met ? det('B3F', b3) + ' / ' + det('B4F', b4) : b3.valid ? det('B3F', b3) : det('B4F', b4);
+    const res = {isHit: true, jumpFloor: wpFloor, text: `${wpHits.join(' / ')} / ${matDet}`};
+    const t3 = b3.valid ? {g: 2, gx: eng.floors[2].chests[2].x, gy: eng.floors[2].chests[2].y} : null;
+    const t4 = b4.valid ? {g: 3, gx: eng.floors[3].chests[2].x, gy: eng.floors[3].chests[2].y} : null;
+    const routes = c2Met ? [[t3], [t4], [t3, t4]] : [[t3 || t4]];
+    const cases = getWpChestCases(wpPartyIdx, wpSoloIdx);
+    const costs = bx => routes.map(targets => calcCrossFloorChestRouteCost(eng, wpFloor, bx, targets));
+    setRouteCosts(res, cases.length === 1 ? costs(cases[0]) : cases.map(bx => minAstar(costs(bx))));
+    return res;
   }
 };
 
